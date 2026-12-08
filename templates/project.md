@@ -24,6 +24,17 @@ store_char_limit: 500
 changelog: CHANGELOG.md           # or none
 ```
 
+## Docs (OPTIONAL - used by /mentor; it adds this section on its first run)
+```yaml
+docs_dir: docs/code          # generated code docs: a page per source file + folder indexes
+docs_language: en            # en | cs (prose; code and paths stay as they are)
+docs_source_root: ""         # optional: app folder the page paths are relative to (e.g. app); files outside go under _repo/
+docs_tracked: true           # true = committed with the repo, false = ignored via .git/info/exclude
+docs_tests: brief            # brief | full | skip
+docs_include: []             # extra globs to document (other languages), fnmatch on repo paths
+docs_exclude: []             # globs to leave out, e.g. "legacy/*"
+```
+
 ## Build / test / run
 <!-- commands the toolchain may run to verify work, e.g. dotnet build, dotnet test, yarn build -->
 

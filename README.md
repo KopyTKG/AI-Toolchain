@@ -16,6 +16,8 @@ Template for handling Jira tickets with Claude Code: parse the XML export, estim
 | `scripts/notes_check.py` | Checks and fixes the character counts of store-text blocks |
 | `scripts/install-global.sh` | Links the skills into `~/.claude/skills` (global install) |
 | `scripts/state.py` | List, get or set the `state` of notes |
+| `scripts/mentor.py` | Dependency graph, doc page stubs, page states and links for `/mentor` |
+| `skills/mentor` | `/mentor`: builds linked code docs for any app (net → struct → analyze → crawl → write → link) |
 | `skills/task-*` | Claude Code skills for each step: `task-init`, `task-intake`, `task-start`, `task-commit`, `task-manual-test`, `task-status` |
 
 ## Install
@@ -59,3 +61,16 @@ Skills load in a new session (or check with `/skills`). Copying only `skills/` i
 ## Flow
 
 XML → note (`NEW`) → estimate (`OPEN`) → plan and overlaps (`PLANNED`) → **dev approves** → fresh main, branch → code (`CODED`) → commit (`COMMITED`) → push on request (`PUSHED`). UI/UX testing is handed to the dev as a manual task in the note.
+
+## Code docs (`/mentor`)
+
+`/mentor [path]` documents a repo in six phases, all run automatically:
+
+1. **net** - `mentor.py net` parses imports (TS/JS with tsconfig paths, Go, Python, C#) into `.mentor/graph.json`: what every file uses and what uses it. Claude adds what a parser cannot see (routes, DI) as manual edges.
+2. **struct** - one stub page per source file at `{docs_dir}/<path>.md` (relative to `docs_source_root` if set), with a `state` in the frontmatter. Changing `docs_source_root` later moves the pages and fixes their links.
+3. **analyze** - subagents write a one-line summary and an overview, and decide how deep to crawl.
+4. **crawl** - line-by-line working notes for the files that need it.
+5. **write** - Usage, Implementation and See also for each page.
+6. **link** - `mentor.py link` writes the Uses / Used-by block of each page, folder `README.md` indexes and the root index, and checks every link.
+
+Page states: `STUB → ANALYZED → CRAWLED → WRITTEN → LINKED`. A rerun continues where it stopped and redoes pages whose source changed. Claude asks the dev only what the code cannot answer. Settings: the "Docs" section of `project.md`.

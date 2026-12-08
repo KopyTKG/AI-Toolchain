@@ -6,6 +6,7 @@ Usage:
   mentor.py edge   DIR SRC DST [--note TEXT]        add a relation the parser cannot see
   mentor.py struct ROOT --docs DIR [--lang en|cs] [--force]
   mentor.py status DIR [--state STATE] [--under PATH] [--root ROOT] [--json]
+  mentor.py lint   DIR [SOURCE...] [--batch FILE] [--under PATH] [--state S]  check pages against their state
   mentor.py ignore DIR [--root ROOT]               .git/info/exclude lines for what mentor wrote
   mentor.py show   DIR SOURCE...                    neighbours of a file with their summaries
   mentor.py set    DIR STATE PAGE_OR_SOURCE... [--root ROOT]
@@ -28,6 +29,9 @@ set     moves pages to STATE and stamps the current source hash.
 link    rewrites only the <!-- mentor:links --> block of each page, writes the generated block of
         the folder README.md indexes and the root README.md, moves WRITTEN pages to LINKED, then checks.
 check   reports broken relative Markdown links in DIR. Exit code 1 if any.
+lint    checks that each page has what its state promises (ANALYZED: summary, crawl level, overview;
+        CRAWLED: crawl notes, with line numbers for deep; WRITTEN/LINKED: usage, implementation,
+        working links). Prints one line per failing page; exit code 1 if any. The escalation trigger.
 
 States, in order: STUB ANALYZED CRAWLED WRITTEN LINKED.
 """
@@ -725,6 +729,81 @@ def cmd_show(a):
             print(f"  external {', '.join(n['external'])}")
 
 
+SECTION_NAMES = {k: {HEADINGS[l][k] for l in HEADINGS} for k in ("overview", "usage", "impl")}
+
+
+def sections(body):
+    """{heading: text} of the `## ` sections of a page body, HTML comments removed."""
+    out, cur = {}, None
+    for line in re.sub(r"<!--.*?-->", "", body, flags=re.S).splitlines():
+        if line.startswith("## "):
+            cur = line[3:].strip(); out[cur] = []
+        elif cur:
+            out[cur].append(line)
+    return {k: "\n".join(v).strip() for k, v in out.items()}
+
+
+def section(secs, key):
+    return next((v for k, v in secs.items() if k in SECTION_NAMES[key]), "")
+
+
+def lint_page(docs, p, fm, body):
+    """Problems of a page against what its state promises (the output of each finished phase)."""
+    state = fm.get("state", "STUB")
+    level = STATES.index(state) if state in STATES else 0
+    secs, probs = sections(body), []
+    crawl = fm.get("crawl", "auto")
+    if level >= 1:
+        if not fm.get("summary"):
+            probs.append("summary empty")
+        elif len(fm["summary"]) > 140:
+            probs.append("summary longer than 140 chars")
+        if crawl not in ("deep", "light", "skip"):
+            probs.append(f"crawl is '{crawl}', not deep/light/skip")
+        if not section(secs, "overview"):
+            probs.append("overview empty")
+    if level >= 2 and crawl in ("deep", "light"):
+        note = Path(docs) / ".mentor" / "crawl" / (fm["source"] + ".md")
+        if not read(note).strip():
+            probs.append("crawl notes missing")
+        elif crawl == "deep" and not re.search(r"\b[Ll]\d+|:\d+", read(note)):
+            probs.append("deep crawl notes quote no line numbers")
+    if level >= 3:
+        if crawl != "skip":
+            for key, name in (("usage", "usage"), ("impl", "implementation")):
+                if not section(secs, key):
+                    probs.append(f"{name} empty")
+        text = re.sub(r"```.*?```|`[^`\n]*`", "", body, flags=re.S)
+        for target in re.findall(r"\[[^\]]*\]\(([^)\s#]+)[^)]*\)", text):
+            if not re.match(r"[a-z][\w+.-]*:", target) and not (p.parent / target).exists():
+                probs.append(f"broken link {target}")
+    return probs
+
+
+def cmd_lint(a):
+    docs = Path(a.docs).resolve()
+    wanted = set(a.sources or [])
+    if a.batch:
+        wanted |= {x.strip() for x in read(a.batch).splitlines() if x.strip()}
+    bad = checked = 0
+    for p, fm in pages(docs):
+        src = fm["source"]
+        if wanted and src not in wanted:
+            continue
+        if a.under and not src.startswith(a.under.rstrip("/") + "/"):
+            continue
+        if a.state and fm.get("state") != a.state:
+            continue
+        checked += 1
+        _, body = frontmatter(read(p))
+        probs = lint_page(docs, p, fm, body)
+        if probs:
+            bad += 1
+            print(f"{src}: {'; '.join(probs)}")
+    print(f"lint: {checked} pages checked, {bad} with problems")
+    sys.exit(1 if bad else 0)
+
+
 def cmd_ignore(a):
     """Print .git/info/exclude lines covering only what mentor writes into DIR (relative to the repo)."""
     docs = Path(a.docs).resolve()
@@ -917,6 +996,8 @@ def main(argv):
     s.add_argument("--lang", default="en", choices=sorted(HEADINGS)); s.add_argument("--force", action="store_true")
     s = sub.add_parser("status"); s.add_argument("docs"); s.add_argument("--state"); s.add_argument("--under")
     s.add_argument("--root"); s.add_argument("--json", action="store_true")
+    s = sub.add_parser("lint"); s.add_argument("docs"); s.add_argument("sources", nargs="*")
+    s.add_argument("--batch", help="file with one source path per line"); s.add_argument("--under"); s.add_argument("--state")
     s = sub.add_parser("ignore"); s.add_argument("docs"); s.add_argument("--root")
     s = sub.add_parser("show"); s.add_argument("docs"); s.add_argument("sources", nargs="+")
     s = sub.add_parser("set"); s.add_argument("docs"); s.add_argument("state"); s.add_argument("items", nargs="+"); s.add_argument("--root")
@@ -926,7 +1007,7 @@ def main(argv):
     a = ap.parse_args(argv)
     if a.cmd == "check":
         sys.exit(check(a.docs))
-    {"net": cmd_net, "edge": cmd_edge, "struct": cmd_struct, "status": cmd_status, "show": cmd_show, "ignore": cmd_ignore,
+    {"net": cmd_net, "edge": cmd_edge, "struct": cmd_struct, "status": cmd_status, "show": cmd_show, "ignore": cmd_ignore, "lint": cmd_lint,
      "set": cmd_set, "link": cmd_link}[a.cmd](a)
 
 

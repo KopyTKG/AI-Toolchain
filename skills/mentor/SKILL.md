@@ -60,19 +60,36 @@ Input `CRAWLED`. From the Overview, the crawl notes, the source and the `summary
 - Move it to `WRITTEN`.
 
 ### 6. Link - make it walkable
-0. If questions answered after the write phase changed anything (new bugs, corrected facts), first run one fix-up subagent (or do it inline) that applies those answers to the `WRITTEN` pages, then check that only the still-open questions carry an Unverified mark (`grep -rl` for the mark).
+0. If questions answered after the write phase changed anything (new bugs, corrected facts), first run one fix-up subagent on `sonnet` (or do it inline) that applies those answers to the `WRITTEN` pages, then check that only the still-open questions carry an Unverified mark (`grep -rl` for the mark).
 1. `M link {repo} --docs {docs_dir} --lang {docs_language}`. It fills the Uses / Used-by / External block of every page, writes the generated part of each folder `README.md` and of the root `README.md` (entry points, most-used files, folders), moves `WRITTEN` pages to `LINKED` and checks every relative link.
 2. Fix every broken link it reports (in the text you wrote; never in the generated block), then run `M check {docs_dir}` until it reports 0.
 3. Write 2-5 lines **above** the generated block of each folder `README.md` you touched (what the folder is responsible for) and an introduction to the root `README.md` (what the app is, its main parts, where to start reading). Keep these the same on reruns unless they are now wrong.
 
 ## Subagents
 
-Phases 3-5 run in subagents (Agent tool, general-purpose), several in parallel:
+Phases 3-5 run in subagents (Agent tool, general-purpose, model per "Models" below), several in parallel:
 - **Batches:** group the pages by folder, 10-15 files per batch (up to ~30 small `light`/`skip` files); a batch never mixes phases. Keep up to 6 batches running; when one finishes, start the next batch of the same phase. Start the next phase only when every batch of this one is done, because each phase reads what the previous one wrote for the neighbours.
 - **Brief** (each subagent starts cold, so give it everything): write it once per run to `{docs_dir}/.mentor/brief-common.md` and `brief-<phase>.md` and point each subagent at the two files plus its batch list (`.mentor/batchN.txt`). It holds: the repo root, `docs_dir`, `docs_language`, the full path of `mentor.py`, the phase and its section above (copy it in), the exact list of source paths, the rules below, the existing docs found in "First", `M show {docs_dir} SOURCE` (neighbours with their summaries - the way to see who really uses a file), and the path of `.mentor/answers.md` (read first if it exists).
 - Each subagent edits **only** its own pages and crawl notes, keeps any working files in `{docs_dir}/.mentor/tmp/<phase>-<batch>/`, moves the pages with `set`, and returns: the pages done, the pages it could not do (with the reason) and its questions.
-- Check the result: `M status {docs_dir} --state <input state> --under PATH`. Pages still in the input state go into the next wave once; if they fail again, report them to the dev.
 - A small scope (up to ~15 pages) can be done inline without subagents.
+
+### Models: Haiku first, escalate on failure
+Every subagent call sets `model` on the Agent tool. Workers start cheap and move up one tier only for the pages that failed:
+
+| tier | model | used for |
+|------|-------|----------|
+| 1 | `haiku` | every batch of phases 3-5 by default; keep Haiku batches at 8-10 pages |
+| 2 | `sonnet` | pages Haiku failed; `deep` pages over ~400 lines start here in crawl and write; the fix-up pass (Link step 0) |
+| 3 | `opus` | pages Sonnet failed |
+
+After each batch, check it - this is the escalation trigger, not a gut feeling:
+1. `M status {docs_dir} --state <input state> --under PATH` - pages the worker did not finish.
+2. `M lint {docs_dir} --batch {batch file}` - pages that do not have what their new state promises (summary, crawl level, overview; crawl notes with line numbers; usage, implementation, working links).
+3. Spot-check one page of every Haiku batch yourself: pick one concrete claim (a caller, a line range, a side effect) and check it in the source. A wrong claim fails the whole batch, not just that page.
+
+Failed pages: put them back with `M set {docs_dir} <input state> SOURCE...`, write their list to a new batch file and rerun only them on the next tier, with the failure reasons added to the brief. A page that fails on Opus is reported to the dev, not retried. Never move a page down a tier on a rerun of the same run.
+
+You (the orchestrator) keep the work that needs the whole picture: answering questions from the code, verifying suspected bugs, the questions to the dev, `answers.md` / `findings.md`, folder intros. Report in the final summary how many pages each tier did and which pages escalated.
 
 ## Asking the dev
 
@@ -91,4 +108,4 @@ The dev wants the run to be automatic; ask only when the answer changes the docs
 - Relative Markdown links only (they work on GitHub/GitLab, in Obsidian and for agents reading files); a link target is `<source path>.md`.
 - Language: `docs_language` for the prose; code, identifiers and paths stay as they are.
 - Do not commit. If the docs are tracked, tell the dev they can commit them with `/commit`.
-- Final report: pages per state, phases run, questions asked and answered, bugs found (`findings.md`), pages left `Unverified`, failed pages, and the root `{docs_dir}/README.md` as the place to start reading.
+- Final report: pages per state, phases run, pages per model tier and the ones that escalated, questions asked and answered, bugs found (`findings.md`), pages left `Unverified`, failed pages, and the root `{docs_dir}/README.md` as the place to start reading.

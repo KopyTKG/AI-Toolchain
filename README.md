@@ -73,4 +73,6 @@ XML → note (`NEW`) → estimate (`OPEN`) → plan and overlaps (`PLANNED`) →
 5. **write** - Usage, Implementation and See also for each page.
 6. **link** - `mentor.py link` writes the Uses / Used-by block of each page, folder `README.md` indexes and the root index, and checks every link.
 
+Workers run on Haiku and move a page up to Sonnet, then Opus, only when it fails `mentor.py lint` or a spot check.
+
 Page states: `STUB → ANALYZED → CRAWLED → WRITTEN → LINKED`. A rerun continues where it stopped and redoes pages whose source changed. Claude asks the dev only what the code cannot answer. Settings: the "Docs" section of `project.md`.
